@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Director Camera Broadcaster</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body, html { margin: 0; padding: 0; background-color: #000; color: white; height: 100vh; width: 100vw; overflow: hidden; font-family: sans-serif; touch-action: none; }
+    
+    #localVideo { position: absolute; top: 0; left: 0; width: 1px; height: 1px; opacity: 0.01; pointer-events: none; }
+    #outputCanvas { width: 100%; height: 100%; object-fit: contain; position: absolute; top: 0; left: 0; z-index: 1; }
+    
+    /* Overlay UI */
+    #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; }
+    
+    .top-bar { padding: 20px; display: flex; justify-content: space-between; align-items: flex-start; background: linear-gradient(rgba(0,0,0,0.6), transparent); pointer-events: auto; }
+    .bottom-bar { padding: 30px 20px; display: flex; justify-content: center; gap: 20px; background: linear-gradient(transparent, rgba(0,0,0,0.8)); pointer-events: auto; }
+
+    .icon-btn { width: 50px; height: 50px; background: rgba(255,255,255,0.2); border-radius: 50%; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(10px); color: white; font-size: 24px; border: none; cursor: pointer; transition: 0.2s; }
+    .icon-btn:active { transform: scale(0.9); background: rgba(255,255,255,0.4); }
+
+    .record-btn { width: 70px; height: 70px; border-radius: 50%; background: #ef4444; border: 4px solid white; outline: 2px solid #ef4444; outline-offset: 2px; cursor: pointer; transition: 0.2s; display: flex; align-items: center; justify-content: center; }
+    .record-btn.active { border-radius: 12px; background: #ef4444; transform: scale(0.8); }
+
+    .status-badge { background: rgba(0,0,0,0.5); padding: 6px 14px; border-radius: 20px; font-size: 14px; font-weight: bold; backdrop-filter: blur(5px); display: flex; align-items: center; gap: 8px; }
+    .live-dot { width: 10px; height: 10px; background: #ef4444; border-radius: 50%; animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+
+    /* Selection Modal */
+    #selection-stage { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #111827; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; }
+    .btn { padding: 16px; border: none; border-radius: 12px; font-weight: bold; font-size: 1.1rem; width: 100%; max-width: 320px; margin-bottom: 12px; cursor: pointer; color: white; }
+    .btn-blue { background: #3b82f6; }
+    .btn-green { background: #10b981; }
+  </style>
+</head>
+<body>
+
+  <video id="localVideo" autoplay muted playsinline></video>
+  <canvas id="outputCanvas" width="1280" height="720"></canvas>
+
+  <div id="selection-stage">
+    <div class="text-center mb-8">
+      <div class="text-5xl mb-4">🎥</div>
+      <h1 class="text-2xl font-bold">Director Mode</h1>
+      <p class="text-gray-400 mt-2">Select which slot this phone will broadcast to.</p>
+    </div>
+    <button class="btn btn-blue" onclick="startBroadcast('camera1')">Broadcast as Camera 1</button>
+    <button class="btn btn-green" onclick="startBroadcast('camera2')">Broadcast as Camera 2</button>
+  </div>
+
+  <div id="ui-layer" style="display: none;">
+    <div class="top-bar">
+      <div class="status-badge" id="live-badge" style="display: none;">
+        <div class="live-dot"></div>
+        LIVE: <span id="camera-label"></span>
+      </div>
+      <div>
+        <div class="text-xs text-gray-300 font-bold mb-1 text-right">PEERS</div>
+        <div class="bg-gray-800 rounded px-3 py-1 text-center font-bold" id="peer-count">0</div>
+      </div>
+    </div>
+
+    <!-- Gestures feedback -->
+    <div id="toast" class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-black bg-opacity-60 px-4 py-2 rounded-lg text-white font-bold opacity-0 transition-opacity duration-300"></div>
+
+    <div class="bottom-bar">
+      <button class="icon-btn" onclick="rotate90()">🔄</button>
+      <button id="broadcast-btn" class="record-btn" onclick="stopBroadcast()"></button>
+      <button class="icon-btn" onclick="resetTransforms()">⛶</button>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+    const localVideo = document.getElementById('localVideo');
+    const outputCanvas = document.getElementById('outputCanvas');
+    const ctx = outputCanvas.getContext('2d');
+    
+    const selectionStage = document.getElementById('selection-stage');
+    const uiLayer = document.getElementById('ui-layer');
+    const cameraLabel = document.getElementById('camera-label');
+    const peerCountEl = document.getElementById('peer-count');
+    const liveBadge = document.getElementById('live-badge');
+    const toast = document.getElementById('toast');
+    
+    let rawStream = null;
+    let localStream = null; 
+    let selectedCameraId = null;
+    let peerConnections = {}; 
+    let animationFrameId = null;
+
+    // Transform State
+    let tZoom = 1.0;
+    let tRotate = 0;
+    let tPanX = 0; // Absolute pixels on canvas
+    let tPanY = 0;
+
+    // Touch Handling Variables
+    let isDragging = false;
+    let initialPinchDistance = null;
+    let initialZoom = 1.0;
+    let lastTouchX = 0;
+    let lastTouchY = 0;
+
+    outputCanvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+    outputCanvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+    outputCanvas.addEventListener('touchend', handleTouchEnd);
+
+    function getDistance(touches) {
+      const dx = touches[0].clientX - touches[1].clientX;
+      const dy = touches[0].clientY - touches[1].clientY;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    function handleTouchStart(e) {
+      e.preventDefault();
+      if (e.touches.length === 1) {
+        isDragging = true;
+        lastTouchX = e.touches[0].clientX;
+        lastTouchY = e.touches[0].clientY;
+      } else if (e.touches.length === 2) {
+        isDragging = false;
+        initialPinchDistance = getDistance(e.touches);
+        initialZoom = tZoom;
+      }
+    }
+
+    function handleTouchMove(e) {
+      e.preventDefault();
+      
+      // Pan
+      if (e.touches.length === 1 && isDragging) {
+        const deltaX = e.touches[0].clientX - lastTouchX;
+        const deltaY = e.touches[0].clientY - lastTouchY;
+        
+        // Scale delta depending on canvas size vs screen size roughly
+        const scaleFact = (outputCanvas.width / window.innerWidth);
+        tPanX += deltaX * scaleFact;
+        tPanY += deltaY * scaleFact;
+        
+        lastTouchX = e.touches[0].clientX;
+        lastTouchY = e.touches[0].clientY;
+      } 
+      // Zoom
+      else if (e.touches.length === 2 && initialPinchDistance) {
+        const currentDistance = getDistance(e.touches);
+        const ratio = currentDistance / initialPinchDistance;
+        tZoom = Math.min(Math.max(0.5, initialZoom * ratio), 5.0); // Clamp zoom between 0.5x and 5x
+        showToast(`${tZoom.toFixed(1)}x`);
+      }
+    }
+
+    function handleTouchEnd(e) {
+      if (e.touches.length < 2) initialPinchDistance = null;
+      if (e.touches.length === 0) isDragging = false;
+    }
+
+    function rotate90() {
+      tRotate += 90;
+      if (tRotate >= 360) tRotate = 0;
+      showToast(`${tRotate}°`);
+    }
+
+    function resetTransforms() {
+      tZoom = 1.0;
+      tRotate = 0;
+      tPanX = 0;
+      tPanY = 0;
+      showToast("Reset");
+    }
+
+    let toastTimeout;
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.style.opacity = '1';
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => { toast.style.opacity = '0'; }, 1000);
+    }
+
+    const rtcConfig = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    };
+
+    async function startBroadcast(cameraId) {
+      selectedCameraId = cameraId;
+      
+      try {
+        rawStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false
+        });
+        localVideo.srcObject = rawStream;
+        try { await localVideo.play(); } catch(e) {} 
+        await new Promise(r => setTimeout(r, 100));
+
+        localStream = outputCanvas.captureStream(30);
+
+        selectionStage.style.display = 'none';
+        uiLayer.style.display = 'flex';
+        liveBadge.style.display = 'flex';
+        cameraLabel.textContent = cameraId === 'camera1' ? 'CAM 1' : 'CAM 2';
+
+        startRenderLoop();
+        socket.emit('broadcaster_ready', { cameraId });
+        
+      } catch (err) {
+        alert("Could not access camera: " + err.message);
+      }
+    }
+
+    function stopBroadcast() {
+      if (rawStream) rawStream.getTracks().forEach(track => track.stop());
+      if (localStream) localStream.getTracks().forEach(track => track.stop());
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
+
+      Object.keys(peerConnections).forEach(id => {
+        peerConnections[id].close();
+        delete peerConnections[id];
+      });
+      updatePeerCount();
+      
+      selectedCameraId = null;
+      selectionStage.style.display = 'flex';
+      uiLayer.style.display = 'none';
+      liveBadge.style.display = 'none';
+    }
+
+    function startRenderLoop() {
+      function draw() {
+        if (!selectedCameraId) return;
+        animationFrameId = requestAnimationFrame(draw);
+        
+        if (localVideo.readyState >= 2) {
+          ctx.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+          ctx.save();
+          
+          ctx.translate(outputCanvas.width / 2, outputCanvas.height / 2);
+          ctx.translate(tPanX, tPanY);
+          ctx.rotate(tRotate * Math.PI / 180);
+          ctx.scale(tZoom, tZoom);
+          
+          const vw = localVideo.videoWidth;
+          const vh = localVideo.videoHeight;
+          if (vw === 0 || vh === 0) { ctx.restore(); return; }
+          
+          const aspect = vw / vh;
+          let drawW = outputCanvas.width;
+          let drawH = outputCanvas.width / aspect;
+          
+          if (drawH > outputCanvas.height) {
+            drawH = outputCanvas.height;
+            drawW = outputCanvas.height * aspect;
+          }
+          
+          ctx.drawImage(localVideo, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.restore();
+        }
+      }
+      draw();
+    }
+
+    socket.on('viewer_request_stream', async (data) => {
+      if (selectedCameraId !== data.cameraId || !localStream) return;
+      
+      const viewerId = data.viewerId;
+      const pc = new RTCPeerConnection(rtcConfig);
+      peerConnections[viewerId] = pc;
+      
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('webrtc_ice_candidate', { target: viewerId, candidate: event.candidate });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
+          delete peerConnections[viewerId];
+        }
+        updatePeerCount();
+      };
+
+      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      socket.emit('webrtc_offer', {
+        viewerId: viewerId,
+        offer: offer,
+        cameraId: selectedCameraId
+      });
+    });
+
+    socket.on('webrtc_answer', async (data) => {
+      const pc = peerConnections[data.viewerId];
+      if (pc && pc.signalingState === 'have-local-offer') {
+        try { await pc.setRemoteDescription(new RTCSessionDescription(data.answer)); } 
+        catch (e) {}
+      }
+    });
+
+    socket.on('webrtc_ice_candidate', async (data) => {
+      const pc = peerConnections[data.from];
+      if (pc && data.candidate) {
+        try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } 
+        catch (e) {}
+      }
+    });
+
+    function updatePeerCount() {
+      let activeCount = 0;
+      Object.values(peerConnections).forEach(pc => {
+         if(!['closed','disconnected','failed'].includes(pc.connectionState)) { activeCount++; }
+      });
+      peerCountEl.textContent = activeCount;
+    }
+  </script>
+</body>
+</html>

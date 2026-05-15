@@ -1,0 +1,1398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Display Controller</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    /* =====================================================
+       DESIGN SYSTEM TOKENS
+    ===================================================== */
+    :root {
+      --bg-base:    #0b1120;
+      --bg-surface: #111827;
+      --bg-card:    #1a2436;
+      --bg-input:   #0f172a;
+      --border:     #1e2d45;
+      --border-hover: #334155;
+
+      --text-primary:   #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted:     #475569;
+
+      --accent-blue:    #3b82f6;
+      --accent-blue-dim: #1d4ed8;
+      --accent-green:   #22c55e;
+      --accent-green-dim: #16a34a;
+
+      --accent-purple:    #a78bfa;
+      --accent-purple-dim: #7c3aed;
+
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 16px;
+
+      --transition: 0.15s ease;
+    }
+
+    /* =====================================================
+       RESET & BASE
+    ===================================================== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      min-height: 100vh;
+      font-size: 14px;
+    }
+
+    /* =====================================================
+       LAYOUT
+    ===================================================== */
+    .app-layout {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      min-height: 100vh;
+    }
+
+    /* =====================================================
+       TOP NAVBAR
+    ===================================================== */
+    .navbar {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 2rem;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .navbar-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, var(--accent-blue), #6366f1);
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+    }
+
+    .brand-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .brand-subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .status-badge {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(34, 197, 94, 0.1);
+      border: 1px solid rgba(34, 197, 94, 0.25);
+      color: var(--accent-green);
+      padding: 6px 14px;
+      border-radius: 100px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--accent-green);
+      border-radius: 50%;
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    /* =====================================================
+       MAIN CONTENT
+    ===================================================== */
+    .main-content {
+      padding: 2rem;
+      max-width: 1400px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* =====================================================
+       PAGE HEADER & TABS
+    ===================================================== */
+    .page-header {
+      margin-bottom: 1.5rem;
+    }
+
+    .tab-bar {
+      display: flex;
+      gap: 4px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 4px;
+      width: fit-content;
+    }
+
+    .tab-btn {
+      padding: 8px 20px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      transition: all var(--transition);
+      font-family: 'Inter', sans-serif;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tab-btn:hover { color: var(--text-primary); background: var(--bg-card); }
+
+    .tab-btn.active {
+      background: var(--accent-blue);
+      color: #fff;
+    }
+
+    .tab-btn.active.green {
+      background: var(--accent-green-dim);
+    }
+
+    .tab-btn.active.purple {
+      background: var(--accent-purple-dim);
+    }
+
+    .media-item.selected.purple {
+      border-color: var(--accent-purple);
+      box-shadow: 0 0 0 1px var(--accent-purple), 0 4px 16px rgba(167,139,250,0.2);
+    }
+
+    .card-title.purple::before { background: var(--accent-purple); }
+
+    .btn-purple {
+      background: var(--accent-purple-dim);
+      color: #fff;
+    }
+    .btn-purple:hover { background: #6d28d9; }
+
+
+    .screen-badge {
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 800;
+      background: rgba(255,255,255,0.2);
+    }
+
+    /* =====================================================
+       SCREEN PANELS
+    ===================================================== */
+    .screen-panel { display: none; }
+    .screen-panel.active { display: block; }
+
+    .panel-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      margin-bottom: 1.5rem;
+    }
+
+    @media (max-width: 900px) { .panel-grid { grid-template-columns: 1fr; } }
+
+    /* =====================================================
+       CARDS
+    ===================================================== */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+    }
+
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card-title::before {
+      content: '';
+      display: block;
+      width: 3px;
+      height: 14px;
+      background: var(--accent-blue);
+      border-radius: 2px;
+    }
+
+    .card-title.green::before { background: var(--accent-green); }
+
+    /* =====================================================
+       VISUAL MEDIA PICKER GRID
+    ===================================================== */
+    .media-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 10px;
+      max-height: 320px;
+      overflow-y: auto;
+      padding: 4px 2px 4px 2px;
+    }
+
+    .media-grid::-webkit-scrollbar { width: 4px; }
+    .media-grid::-webkit-scrollbar-track { background: transparent; }
+    .media-grid::-webkit-scrollbar-thumb { background: var(--border-hover); border-radius: 10px; }
+
+    .media-item {
+      aspect-ratio: 16/10;
+      background: var(--bg-card);
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      overflow: hidden;
+      border: 2px solid var(--border);
+      transition: all var(--transition);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      position: relative;
+    }
+
+    .media-item:hover {
+      border-color: var(--border-hover);
+      transform: translateY(-2px);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    }
+
+    .media-item.selected {
+      border-color: var(--accent-blue);
+      box-shadow: 0 0 0 1px var(--accent-blue), 0 4px 16px rgba(59,130,246,0.2);
+    }
+
+    .media-item.selected.green {
+      border-color: var(--accent-green);
+      box-shadow: 0 0 0 1px var(--accent-green), 0 4px 16px rgba(34,197,94,0.2);
+    }
+
+    .media-item img,
+    .media-item video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .media-item .item-label {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: linear-gradient(transparent, rgba(0,0,0,0.8));
+      color: #fff;
+      font-size: 9px;
+      padding: 4px 6px 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      opacity: 0;
+      transition: opacity var(--transition);
+    }
+
+    .media-item:hover .item-label { opacity: 1; }
+    
+    /* Overlay for videos without thumbnails */
+    .video-icon-overlay {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 24px;
+      color: rgba(255,255,255,0.4);
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .media-item.loading video {
+      opacity: 0.3;
+    }
+
+    .media-item.none-item {
+      border-style: dashed;
+      color: var(--text-muted);
+      font-size: 12px;
+      background: var(--bg-input);
+    }
+
+    .media-item.camera-item {
+      background: linear-gradient(135deg, #0f172a, #1e2d45);
+      color: var(--text-primary);
+    }
+
+    .camera-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--text-secondary);
+      margin-top: 4px;
+    }
+
+    .camera-icon {
+      font-size: 22px;
+      line-height: 1;
+    }
+
+    .video-icon { font-size: 22px; }
+
+    /* =====================================================
+       OVERLAY CONTROLS
+    ===================================================== */
+    .overlay-panel {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+
+    @media (max-width: 700px) { .overlay-panel { grid-template-columns: 1fr; } }
+
+    .form-group { display: flex; flex-direction: column; gap: 6px; }
+
+    .form-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+    }
+
+    .form-input {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      padding: 10px 12px;
+      font-family: 'Inter', sans-serif;
+      font-size: 13px;
+      outline: none;
+      transition: border var(--transition);
+      width: 100%;
+    }
+
+    .form-input::placeholder { color: var(--text-muted); }
+    .form-input:focus { border-color: var(--accent-blue); }
+
+    /* =====================================================
+       TOGGLE SWITCH
+    ===================================================== */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      cursor: pointer;
+    }
+
+    .toggle-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+
+    .toggle {
+      appearance: none;
+      -webkit-appearance: none;
+      width: 40px;
+      height: 22px;
+      background: var(--border-hover);
+      border-radius: 100px;
+      cursor: pointer;
+      position: relative;
+      transition: background var(--transition);
+    }
+
+    .toggle::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      background: white;
+      border-radius: 50%;
+      transition: transform var(--transition);
+    }
+
+    .toggle:checked { background: var(--accent-blue); }
+    .toggle:checked::after { transform: translateX(18px); }
+
+    /* =====================================================
+       BUTTONS
+    ===================================================== */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 12px 24px;
+      border-radius: var(--radius-md);
+      border: none;
+      font-family: 'Inter', sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all var(--transition);
+      width: 100%;
+    }
+
+    .btn:active { transform: scale(0.97); }
+
+    .btn-blue {
+      background: var(--accent-blue);
+      color: #fff;
+    }
+    .btn-blue:hover { background: var(--accent-blue-dim); }
+
+    .btn-green {
+      background: var(--accent-green-dim);
+      color: #fff;
+    }
+    .btn-green:hover { background: #15803d; }
+
+    /* =====================================================
+       LIVE MONITOR SECTION
+    ===================================================== */
+    .monitors-section { margin-top: 2rem; }
+
+    .section-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 1rem;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .section-title .divider {
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    .monitors-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+    }
+
+    @media (max-width: 900px) { .monitors-grid { grid-template-columns: 1fr; } }
+
+
+    .monitor-frame {
+
+      background: #000;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      aspect-ratio: 16/9;
+      position: relative;
+    }
+
+    .monitor-frame iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      pointer-events: none;
+      display: block;
+    }
+
+    .monitor-label {
+      text-align: center;
+      margin-top: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    
+    .audio-indicator {
+      width: 6px;
+      height: 6px;
+      background: var(--accent-blue);
+      border-radius: 50%;
+      display: inline-block;
+      animation: audio-pulse 1s infinite alternate;
+      display: none; /* Logic can show this if needed */
+    }
+    @keyframes audio-pulse {
+      0% { transform: scale(0.8); opacity: 0.5; }
+      100% { transform: scale(1.2); opacity: 1; }
+    }
+    
+    /* Upload Tab Specifics */
+    .upload-container {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+
+    .upload-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    .upload-form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .upload-form-group label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .file-input-wrapper {
+      position: relative;
+      background: var(--bg-input);
+      border: 2px dashed var(--border);
+      border-radius: var(--radius-md);
+      padding: 2.5rem 1rem;
+      text-align: center;
+      cursor: pointer;
+      transition: all var(--transition);
+    }
+
+    .file-input-wrapper:hover {
+      border-color: var(--accent-blue);
+      background: rgba(59, 130, 246, 0.05);
+    }
+
+    .file-input-wrapper input[type="file"] {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .upload-status {
+      padding: 12px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 500;
+      display: none;
+    }
+
+    .upload-status.success { background: rgba(34, 197, 94, 0.1); color: var(--accent-green); border: 1px solid rgba(34, 197, 94, 0.2); display: block; }
+    .upload-status.error { background: rgba(239, 68, 68, 0.1); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.2); display: block; }
+
+    #upload-file-display {
+      font-size: 12px;
+      color: var(--text-primary);
+      margin-top: 8px;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+<div class="app-layout">
+
+  <!-- ================================================
+       NAVBAR
+  ================================================= -->
+  <nav class="navbar">
+    <div class="navbar-brand">
+      <div class="brand-icon">📡</div>
+      <div>
+        <div class="brand-title">Display Controller</div>
+        <div class="brand-subtitle">Live Broadcast Manager</div>
+      </div>
+    </div>
+    <div class="status-badge">
+      <span class="status-dot"></span>
+      Live Sync Active
+    </div>
+  </nav>
+
+  <!-- ================================================
+       MAIN CONTENT
+  ================================================= -->
+  <div class="main-content">
+
+    <!-- Tab Navigation -->
+    <div class="page-header">
+      <div class="tab-bar">
+        <button class="tab-btn active" id="tab-s1" onclick="switchTab('1')">
+          <span class="screen-badge">1</span>
+          Screen 01
+        </button>
+        <button class="tab-btn green" id="tab-s2" onclick="switchTab('2')">
+          <span class="screen-badge">2</span>
+          Screen 02
+        </button>
+        <button class="tab-btn purple" id="tab-both" onclick="switchTab('both')">
+          <span class="screen-badge">⚡</span>
+          Both Screens
+        </button>
+        <button class="tab-btn" id="tab-upload" onclick="switchTab('upload')">
+          <span class="screen-badge">📤</span>
+          Upload & Manage
+        </button>
+      </div>
+    </div>
+
+    <!-- ============ SCREEN 1 PANEL ============ -->
+    <div class="screen-panel active" id="panel-s1">
+
+      <div class="panel-grid">
+
+        <!-- Background Media -->
+        <div class="card">
+          <div class="card-title">Background Media</div>
+          <div class="media-grid" id="s1-media-grid"></div>
+          <div style="margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 1rem;">
+            <label class="form-label" style="display:block; margin-bottom: 6px;">Or Display Custom URL</label>
+            <div style="display: flex; gap: 8px;">
+              <input type="text" id="s1-url-input" class="form-input" placeholder="https://example.com">
+              <button class="btn btn-blue" style="width: auto; padding: 10px 16px; min-width: 100px;" onclick="selectUrl('s1', 'blue')">Select URL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Frame Overlay -->
+        <div class="card">
+          <div class="card-title">Frame Overlay</div>
+          <div class="media-grid" id="s1-frame-grid"></div>
+        </div>
+
+        <!-- YouTube Links -->
+        <div class="card" style="grid-column: 1 / -1;">
+          <div class="card-title">YouTube Links</div>
+          <div class="media-grid" id="s1-yt-grid"></div>
+        </div>
+
+      </div>
+
+      <!-- Overlay Controls -->
+      <div class="card">
+        <div class="card-title">Text Overlay</div>
+        <div class="overlay-panel">
+          <div class="form-group">
+            <label class="form-label">Title</label>
+            <input type="text" id="s1-title" class="form-input" placeholder="e.g. Live Feed">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Subtitle</label>
+            <input type="text" id="s1-subtitle" class="form-input" placeholder="e.g. Camera A">
+          </div>
+        </div>
+        <label class="toggle-row" style="margin-top: 1rem; cursor: pointer" for="s1-overlayVisible">
+          <span class="toggle-label">Display text overlay on screen</span>
+          <input type="checkbox" id="s1-overlayVisible" class="toggle">
+        </label>
+      </div>
+
+      <div style="margin-top: 1.5rem;">
+        <button class="btn btn-blue" onclick="updateScreen('1')">
+          ⬆ Push to Screen 01
+        </button>
+      </div>
+
+    </div>
+
+    <!-- ============ SCREEN 2 PANEL ============ -->
+    <div class="screen-panel" id="panel-s2">
+
+      <div class="panel-grid">
+
+        <!-- Background Media -->
+        <div class="card">
+          <div class="card-title green">Background Media</div>
+          <div class="media-grid" id="s2-media-grid"></div>
+          <div style="margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 1rem;">
+            <label class="form-label" style="display:block; margin-bottom: 6px;">Or Display Custom URL</label>
+            <div style="display: flex; gap: 8px;">
+              <input type="text" id="s2-url-input" class="form-input" placeholder="https://example.com">
+              <button class="btn btn-green" style="width: auto; padding: 10px 16px; min-width: 100px;" onclick="selectUrl('s2', 'green')">Select URL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Frame Overlay -->
+        <div class="card">
+          <div class="card-title green">Frame Overlay</div>
+          <div class="media-grid" id="s2-frame-grid"></div>
+        </div>
+
+        <!-- YouTube Links -->
+        <div class="card" style="grid-column: 1 / -1;">
+          <div class="card-title green">YouTube Links</div>
+          <div class="media-grid" id="s2-yt-grid"></div>
+        </div>
+
+      </div>
+
+      <!-- Overlay Controls -->
+      <div class="card">
+        <div class="card-title green">Text Overlay</div>
+        <div class="overlay-panel">
+          <div class="form-group">
+            <label class="form-label">Title</label>
+            <input type="text" id="s2-title" class="form-input" placeholder="e.g. Live Feed">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Subtitle</label>
+            <input type="text" id="s2-subtitle" class="form-input" placeholder="e.g. Camera B">
+          </div>
+        </div>
+        <label class="toggle-row" style="margin-top: 1rem; cursor: pointer;" for="s2-overlayVisible">
+          <span class="toggle-label">Display text overlay on screen</span>
+          <input type="checkbox" id="s2-overlayVisible" class="toggle">
+        </label>
+      </div>
+
+      <div style="margin-top: 1.5rem;">
+        <button class="btn btn-green" onclick="updateScreen('2')">
+          ⬆ Push to Screen 02
+        </button>
+      </div>
+
+    </div>
+
+    <!-- ============ BOTH SCREENS PANEL ============ -->
+    <div class="screen-panel" id="panel-both">
+
+      <div class="panel-grid">
+
+        <!-- Background Media -->
+        <div class="card">
+          <div class="card-title purple">Background Media</div>
+          <div class="media-grid" id="both-media-grid"></div>
+          <div style="margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 1rem;">
+            <label class="form-label" style="display:block; margin-bottom: 6px;">Or Display Custom URL</label>
+            <div style="display: flex; gap: 8px;">
+              <input type="text" id="both-url-input" class="form-input" placeholder="https://example.com">
+              <button class="btn btn-purple" style="width: auto; padding: 10px 16px; min-width: 100px;" onclick="selectUrl('both', 'purple')">Select URL</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Frame Overlay -->
+        <div class="card">
+          <div class="card-title purple">Frame Overlay</div>
+          <div class="media-grid" id="both-frame-grid"></div>
+        </div>
+
+        <!-- YouTube Links -->
+        <div class="card" style="grid-column: 1 / -1;">
+          <div class="card-title purple">YouTube Links</div>
+          <div class="media-grid" id="both-yt-grid"></div>
+        </div>
+
+      </div>
+
+      <!-- Overlay Controls -->
+      <div class="card">
+        <div class="card-title purple">Text Overlay</div>
+        <div class="overlay-panel">
+          <div class="form-group">
+            <label class="form-label">Title</label>
+            <input type="text" id="both-title" class="form-input" placeholder="e.g. Live Event">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Subtitle</label>
+            <input type="text" id="both-subtitle" class="form-input" placeholder="e.g. Main Stage">
+          </div>
+        </div>
+        <label class="toggle-row" style="margin-top: 1rem; cursor: pointer;" for="both-overlayVisible">
+          <span class="toggle-label">Display text overlay on both screens</span>
+          <input type="checkbox" id="both-overlayVisible" class="toggle">
+        </label>
+      </div>
+
+      <div style="margin-top: 1.5rem;">
+        <button class="btn btn-purple" onclick="applyToBoth()">
+          ⚡ Push to Both Screens
+        </button>
+      </div>
+
+    </div>
+
+    <!-- ============ UPLOAD PANEL ============ -->
+    <div class="screen-panel" id="panel-upload">
+      <div class="upload-container">
+        <!-- File Upload Section -->
+        <div class="upload-card">
+          <div class="card-header">
+            <h3 class="card-title">Upload New Media</h3>
+          </div>
+          <div class="upload-form-group">
+            <label>Target Category</label>
+            <select id="upload-category" class="overlay-input" style="width: 100%;">
+              <option value="img">Images (media/img)</option>
+              <option value="videos">Videos (media/videos)</option>
+              <option value="frames">Frames (media/frames)</option>
+            </select>
+          </div>
+          <div class="upload-form-group">
+            <label>Select File</label>
+            <div class="file-input-wrapper" id="file-drop-zone">
+              <span id="file-label">Click to choose file</span>
+              <input type="file" id="upload-file" onchange="updateFileLabel(this)">
+              <div id="upload-file-display"></div>
+            </div>
+          </div>
+          <button class="action-btn" onclick="handleFileUpload()" style="width: 100%; margin-top: auto;">
+             <span>📤 Upload File</span>
+          </button>
+          <div id="upload-file-status" class="upload-status"></div>
+        </div>
+
+        <!-- Link Addition Section -->
+        <div class="upload-card">
+          <div class="card-header">
+            <h3 class="card-title purple">Add Video / Embed Link</h3>
+          </div>
+          <div class="upload-form-group">
+            <label>YouTube or External URL</label>
+            <input type="text" id="new-link-input" class="overlay-input" placeholder="https://www.youtube.com/watch?v=..." style="width: 100%;">
+            <p style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Adding a link will append it to your media library.</p>
+          </div>
+          <button class="action-btn purple" onclick="handleAddLink()" style="width: 100%; margin-top: auto;">
+             <span>🔗 Add to Registry</span>
+          </button>
+          <div id="add-link-status" class="upload-status"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================
+         LIVE MONITOR SECTION
+    ================================================= -->
+    <div class="monitors-section">
+      <div class="section-title">
+        Live Monitors
+        <span class="divider"></span>
+        <span style="font-size: 11px; color: var(--text-muted); font-weight: 500;">
+          💡 Click a monitor once to hear its sound
+        </span>
+      </div>
+      <div class="monitors-grid">
+        <div class="monitor-wrap">
+          <div class="monitor-frame">
+            <iframe src="/screen1" allow="autoplay; encrypted-media"></iframe>
+          </div>
+          <div class="monitor-label">
+            Monitor A — Screen 01
+            <span class="audio-indicator" id="s1-audio"></span>
+          </div>
+        </div>
+        <div class="monitor-wrap">
+          <div class="monitor-frame">
+            <iframe src="/screen2" allow="autoplay; encrypted-media"></iframe>
+          </div>
+          <div class="monitor-label">
+            Monitor B — Screen 02
+            <span class="audio-indicator" id="s2-audio"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /main-content -->
+</div><!-- /app-layout -->
+
+<script>
+  const socket = io();
+
+  // Local selection state before pushing
+  const localSelection = {
+    s1:   { media: 'none', frame: 'none' },
+    s2:   { media: 'none', frame: 'none' },
+    both: { media: 'none', frame: 'none' }
+  };
+
+  // =====================================================
+  // TAB SWITCHING
+  // =====================================================
+  function switchTab(num) {
+    document.querySelectorAll('.screen-panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    
+    if (num === 'both' || num === 'upload') {
+      document.getElementById(`panel-${num}`).classList.add('active');
+      document.getElementById(`tab-${num}`).classList.add('active');
+    } else {
+      document.getElementById(`panel-s${num}`).classList.add('active');
+      document.getElementById(`tab-s${num}`).classList.add('active');
+    }
+  }
+
+  // =====================================================
+  // SELECT URL
+  // =====================================================
+  function selectUrl(screenKey, accentClass) {
+    const url = document.getElementById(`${screenKey}-url-input`).value.trim();
+    if (!url) return;
+    
+    let val = 'url:' + url;
+    const container = document.getElementById(`${screenKey}-media-grid`);
+    
+    let item = container.querySelector(`[data-value="${val}"]`);
+    if (!item) {
+      item = createMediaItem(val, url, container, accentClass);
+      container.insertBefore(item, container.children[1]);
+    }
+    item.click();
+  }
+
+  // =====================================================
+  // MEDIA ITEM BUILDER
+  // =====================================================
+  function createMediaItem(value, label, container, accentClass) {
+    const item = document.createElement('div');
+
+    let classes = 'media-item';
+    if (value === 'none') classes += ' none-item';
+    else if (value.startsWith('camera')) classes += ' camera-item';
+    item.className = classes;
+    item.dataset.value = value;
+
+    if (value === 'none') {
+      item.innerHTML = `<span style="font-size:18px">⊘</span><span style="margin-top:4px;font-size:11px;">None</span>`;
+    } else if (value.startsWith('camera')) {
+      const num = value.slice(-1);
+      item.innerHTML = `<span class="camera-icon">📷</span><span class="camera-label">CAM ${num}</span>`;
+    } else if (value.match(/\.(jpg|jpeg|png|gif|webp)$/i)) {
+      item.innerHTML = `<img src="/media/${value}" alt="${label}"><span class="item-label">${label.split('/').pop()}</span>`;
+    } else if (value.match(/\.(mp4|webm)$/i)) {
+      const fileName = label.split('/').pop();
+      const nameWithoutExt = fileName.replace(/\.[^/.]+$/, "");
+      
+      // Try to find a matching thumbnail in the thumbnails list
+      const thumbnails = (window.__thumbnailFiles) || [];
+      const imageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+      const match = thumbnails.find(img => {
+        const parts = img.split('.');
+        const ext = parts.pop().toLowerCase();
+        const n = parts.join('.');
+        return imageExtensions.includes(ext) && n.toLowerCase() === nameWithoutExt.toLowerCase();
+      });
+      
+      if (match) {
+        item.innerHTML = `<img src="/thumbnails/${match}" alt="${label}"><span class="item-label">${label}</span>`;
+      } else {
+        // Fallback: No thumbnail exists. Show icon first, load video on hover.
+        item.innerHTML = `
+          <div class="video-icon-overlay">🎬</div>
+          <video src="/media/${value}#t=0.5" preload="none" muted class="video_preview"></video>
+          <span class="item-label">${label}</span>
+        `;
+        
+        const vid = item.querySelector('video');
+        let captured = false;
+
+        item.addEventListener('mouseenter', async () => {
+          if (vid.preload === 'none') {
+            vid.preload = 'metadata'; // Start loading only on hover
+            item.classList.add('loading');
+          }
+          
+          vid.play().catch(()=>{});
+
+          // Wait for first frame to capture if not already done
+          if (!captured && vid.readyState >= 2) {
+            captureAndSave(vid, nameWithoutExt, item);
+            captured = true;
+          } else {
+             vid.addEventListener('loadeddata', () => {
+               if(!captured) {
+                 captureAndSave(vid, nameWithoutExt, item);
+                 captured = true;
+               }
+             }, {once: true});
+          }
+        });
+
+        item.addEventListener('mouseleave', () => {
+          vid.pause();
+          vid.currentTime = 0.5;
+        });
+      }
+    } else if (value.startsWith('url:')) {
+      item.innerHTML = `<span class="video-icon">🌐</span><span style="font-size:10px;margin-top:4px;color:var(--text-muted);max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label}</span>`;
+    } else if (value.match(/\.html$/i)) {
+      item.innerHTML = `<span class="video-icon">📄</span><span style="font-size:10px;margin-top:4px;color:var(--text-muted);max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${label.split('/').pop()}</span>`;
+    } else if (value.startsWith('yt:')) {
+      let ytUrl = value.substring(3);
+      let videoId = '';
+      if (ytUrl.includes('youtu.be/')) {
+        videoId = ytUrl.split('youtu.be/')[1].split('?')[0];
+      } else if (ytUrl.includes('watch?v=')) {
+        videoId = ytUrl.split('watch?v=')[1].split('&')[0];
+      } else {
+        videoId = ytUrl;
+      }
+      item.innerHTML = `<img src="https://img.youtube.com/vi/${videoId}/0.jpg" alt="${label}"><span class="item-label">${label}</span>`;
+    } else {
+      item.textContent = label;
+    }
+
+    item.addEventListener('click', () => {
+      const screenKey = container.id.startsWith('both') ? 'both' : (container.id.startsWith('s1') ? 's1' : 's2');
+      const propKey = container.id.includes('frame') ? 'frame' : 'media';
+      
+      localSelection[screenKey][propKey] = value;
+      
+      const ids = propKey === 'media' ? [`${screenKey}-media-grid`, `${screenKey}-yt-grid`] : [`${screenKey}-frame-grid`];
+      ids.forEach(cid => {
+         const c = document.getElementById(cid);
+         if (c) c.querySelectorAll('.media-item').forEach(el => {
+           el.classList.remove('selected', 'green', 'purple');
+           if (el.dataset.value === value) {
+             el.classList.add('selected');
+             if (accentClass === 'green') el.classList.add('green');
+             if (accentClass === 'purple') el.classList.add('purple');
+           }
+         });
+      });
+    });
+
+    return item;
+  }
+
+  // =====================================================
+  // THUMBNAIL CAPTURING
+  // =====================================================
+  async function captureAndSave(video, name, container) {
+    // Create a canvas to draw the frame
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 320;
+    canvas.height = video.videoHeight || 180;
+    const ctx = canvas.getContext('2d');
+    
+    // Draw the current video frame
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const imageData = canvas.toDataURL('image/jpeg', 0.7); // Compressed JPEG
+    const filename = name + '.jpg';
+
+    try {
+      const res = await fetch('/api/save-thumbnail', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename, imageData })
+      });
+      
+      const result = await res.json();
+      if (result.success) {
+        // Replace video with the new static image for "Better Management"
+        console.log("Thumbnail cached:", filename);
+        container.classList.remove('loading');
+        container.querySelector('.video-icon-overlay')?.remove();
+        
+        // Switch to image view after a slight delay for better transition
+        setTimeout(() => {
+          container.innerHTML = `<img src="${result.path}" alt="${name}"><span class="item-label">${name}</span>`;
+          // We don't need the mouse listeners anymore for this item as it's an image now
+        }, 1000);
+      }
+    } catch (err) {
+      console.error("Failed to cache thumbnail", err);
+    }
+  }
+
+  // =====================================================
+  // LOAD MEDIA INTO GRIDS
+  // =====================================================
+  async function loadMediaLists() {
+    try {
+      const res = await fetch('/api/media');
+      const files = await res.json();
+      window.__mediaFiles = files; // Cache for createMediaItem
+
+      // Fetch thumbnails separately
+      try {
+        const thumbRes = await fetch('/api/thumbnails');
+        const thumbData = await thumbRes.json();
+        window.__thumbnailFiles = thumbData.thumbnails || [];
+      } catch(e) {
+        window.__thumbnailFiles = [];
+      }
+
+      const allMedia = [
+        { val: 'none',    label: 'None' },
+        { val: 'camera1', label: 'Camera 1' },
+        { val: 'camera2', label: 'Camera 2' },
+        ...files.videos.map(v => ({ val: `videos/${v}`, label: v })),
+        ...files.images.map(i => ({ val: `img/${i}`, label: i })),
+        ...(files.htmls ? files.htmls.map(h => ({ val: `html/${h}`, label: h })) : [])
+      ];
+
+      const allFrames = [
+        { val: 'none', label: 'None' },
+        ...files.frames.map(f => ({ val: `frames/${f}`, label: f }))
+      ];
+
+      const allYtLinks = [
+        { val: 'none', label: 'None' },
+        ...(files.ytLinks ? files.ytLinks.map(link => ({ val: `yt:${link}`, label: link })) : [])
+      ];
+
+      const grids = {
+        's1-media-grid':    { items: allMedia,  accent: 'blue' },
+        's1-frame-grid':    { items: allFrames, accent: 'blue' },
+        's1-yt-grid':       { items: allYtLinks, accent: 'blue' },
+        's2-media-grid':    { items: allMedia,  accent: 'green' },
+        's2-frame-grid':    { items: allFrames, accent: 'green' },
+        's2-yt-grid':       { items: allYtLinks, accent: 'green' },
+        'both-media-grid':  { items: allMedia,  accent: 'purple' },
+        'both-frame-grid':  { items: allFrames, accent: 'purple' },
+        'both-yt-grid':     { items: allYtLinks, accent: 'purple' }
+      };
+
+      for (const [gridId, config] of Object.entries(grids)) {
+        const container = document.getElementById(gridId);
+        config.items.forEach(m => {
+          container.appendChild(createMediaItem(m.val, m.label, container, config.accent));
+        });
+      }
+    } catch (err) {
+      console.error('Failed to load media lists:', err);
+    }
+  }
+
+  loadMediaLists();
+
+  // =====================================================
+  // SYNC UI WITH SERVER STATE
+  // =====================================================
+  function syncVisualPicker(screenKey, propKey, value, accentClass) {
+    const ids = propKey === 'media' ? [`${screenKey}-media-grid`, `${screenKey}-yt-grid`] : [`${screenKey}-frame-grid`];
+    
+    ids.forEach(containerId => {
+      const container = document.getElementById(containerId);
+      if (!container) return;
+      
+      let item = container.querySelector(`[data-value="${value}"]`);
+      if (!item && value && value.startsWith('url:') && containerId.includes('media-grid')) {
+        item = createMediaItem(value, value.substring(4), container, accentClass);
+        if (container.children.length > 1) {
+          container.insertBefore(item, container.children[1]);
+        } else {
+          container.appendChild(item);
+        }
+      }
+
+      container.querySelectorAll('.media-item').forEach(el => {
+        const match = el.dataset.value === value;
+        el.classList.toggle('selected', match);
+        el.classList.toggle('green',  match && accentClass === 'green');
+        el.classList.toggle('purple', match && accentClass === 'purple');
+      });
+    });
+
+    if (propKey === 'media' && value && value.startsWith('url:')) {
+      const input = document.getElementById(`${screenKey}-url-input`);
+      if (input) input.value = value.substring(4);
+    }
+  }
+
+  socket.on('stateUpdate', (state) => {
+    ['1', '2'].forEach(num => {
+      const s = state[`screen${num}`];
+      if (!s) return;
+      const accent = num === '1' ? 'blue' : 'green';
+
+      document.getElementById(`s${num}-overlayVisible`).checked = s.overlayVisible;
+      document.getElementById(`s${num}-title`).value    = s.overlayData?.title    || '';
+      document.getElementById(`s${num}-subtitle`).value = s.overlayData?.subtitle || '';
+
+      syncVisualPicker(`s${num}`, 'media', s.backgroundMedia, accent);
+      syncVisualPicker(`s${num}`, 'frame', s.frameMedia || 'none', accent);
+
+      localSelection[`s${num}`].media = s.backgroundMedia;
+      localSelection[`s${num}`].frame = s.frameMedia || 'none';
+    });
+  });
+
+  // =====================================================
+  // PUSH STATE TO SCREEN
+  // =====================================================
+  function updateScreen(screenNum) {
+    const sk = `s${screenNum}`;
+    const payload = {};
+    payload[`screen${screenNum}`] = {
+      backgroundMedia: localSelection[sk].media,
+      frameMedia:      localSelection[sk].frame,
+      overlayVisible:  document.getElementById(`${sk}-overlayVisible`).checked,
+      overlayData: {
+        title:    document.getElementById(`${sk}-title`).value,
+        subtitle: document.getElementById(`${sk}-subtitle`).value,
+        icon: ''
+      }
+    };
+    socket.emit('updateState', payload);
+  }
+
+  // =====================================================
+  // PUSH STATE TO BOTH SCREENS
+  // =====================================================
+  function applyToBoth() {
+    const sharedState = {
+      backgroundMedia: localSelection.both.media,
+      frameMedia:      localSelection.both.frame,
+      overlayVisible:  document.getElementById('both-overlayVisible').checked,
+      overlayData: {
+        title:    document.getElementById('both-title').value,
+        subtitle: document.getElementById('both-subtitle').value,
+        icon: ''
+      }
+    };
+    socket.emit('updateState', {
+      screen1: sharedState,
+      screen2: sharedState
+    });
+  }
+
+  // =====================================================
+  // UPLOAD & LINK LOGIC
+  // =====================================================
+  function updateFileLabel(input) {
+    const label = document.getElementById('upload-file-display');
+    if (input.files.length > 0) {
+      label.textContent = `Selected: ${input.files[0].name}`;
+    } else {
+      label.textContent = '';
+    }
+  }
+
+  async function handleFileUpload() {
+    const fileInput = document.getElementById('upload-file');
+    const category = document.getElementById('upload-category').value;
+    const status = document.getElementById('upload-file-status');
+    const display = document.getElementById('upload-file-display');
+
+    if (fileInput.files.length === 0) {
+      showStatus(status, 'Please select a file.', 'error');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', fileInput.files[0]);
+    formData.append('category', category);
+
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData
+      });
+
+      if (res.ok) {
+        showStatus(status, 'File uploaded!', 'success');
+        fileInput.value = '';
+        display.textContent = '';
+        setTimeout(() => location.reload(), 1500); // Reload to rebuild grids
+      } else {
+        const txt = await res.text();
+        showStatus(status, `Error: ${txt}`, 'error');
+      }
+    } catch (err) {
+      showStatus(status, 'Network error.', 'error');
+    }
+  }
+
+  async function handleAddLink() {
+    const linkInput = document.getElementById('new-link-input');
+    const status = document.getElementById('add-link-status');
+    const link = linkInput.value.trim();
+
+    if (!link) {
+      showStatus(status, 'Enter a link.', 'error');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/add-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ link })
+      });
+
+      if (res.ok) {
+        showStatus(status, 'Link added!', 'success');
+        linkInput.value = '';
+        setTimeout(() => location.reload(), 1500);
+      } else {
+        const txt = await res.text();
+        showStatus(status, `Error: ${txt}`, 'error');
+      }
+    } catch (err) {
+      showStatus(status, 'Network error.', 'error');
+    }
+  }
+
+  function showStatus(el, msg, type) {
+    el.textContent = msg;
+    el.className = `upload-status ${type}`;
+    setTimeout(() => {
+      el.className = 'upload-status';
+    }, 4000);
+  }
+</script>
+</body>
+</html>

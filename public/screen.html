@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Display Screen</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; background-color: #000; }
+    
+    /* Background media layer */
+    #media-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      object-fit: contain;
+    }
+    
+    /* Frame layer */
+    #frame-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 5;
+      object-fit: contain;
+      pointer-events: none;
+    }
+    #frame-layer.hidden {
+      display: none;
+    }
+    
+    /* Overlay layer */
+    #overlay-layer {
+      position: absolute;
+      bottom: 40px;
+      left: 40px;
+      z-index: 10;
+      background: rgba(255, 255, 255, 0.95);
+      border-radius: 12px;
+      padding: 20px 30px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      transition: opacity 0.4s ease-in-out, transform 0.4s ease-in-out;
+      transform: translateY(0);
+    }
+    
+    #overlay-layer.hidden {
+      opacity: 0;
+      transform: translateY(20px);
+      pointer-events: none;
+    }
+
+    .overlay-icon {
+      width: 60px;
+      height: 60px;
+      object-fit: contain;
+    }
+
+    .overlay-text {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .overlay-title {
+      font-size: 2rem;
+      font-weight: 800;
+      color: #111827;
+      margin: 0;
+      line-height: 1.2;
+    }
+
+    .overlay-subtitle {
+      font-size: 1.25rem;
+      color: #4b5563;
+      border-radius: 2px;
+    }
+    
+  </style>
+</head>
+<body>
+
+  <!-- Background Media (Dynamically injected) -->
+  <div id="media-container">
+    <!-- Initial state empty -->
+  </div>
+
+  <!-- Frame Overlay (Dynamically injected source) -->
+  <img id="frame-layer" class="hidden" src="" alt="">
+
+  <!-- Foreground Overlay -->
+  <div id="overlay-layer" class="hidden font-sans">
+    <img id="overlay-icon" src="" alt="Icon" class="overlay-icon" style="display: none;">
+    <div class="overlay-text">
+      <h1 id="overlay-title" class="overlay-title">Live Feed</h1>
+      <p id="overlay-subtitle" class="overlay-subtitle">Camera A</p>
+    </div>
+  </div>
+
+
+  <script>
+    // ---------------------------------------------------------
+    // SCREEN STATE LOGIC
+    // ---------------------------------------------------------
+
+    // Determine if this is screen1 or screen2 based on URL (/screen1 -> screen1)
+    const screenId = window.location.pathname.replace('/', '') || 'screen1';
+    console.log('Initializing as:', screenId);
+
+    const socket = io();
+    const mediaContainer = document.getElementById('media-container');
+    const overlayLayer = document.getElementById('overlay-layer');
+    const titleEl = document.getElementById('overlay-title');
+    const subtitleEl = document.getElementById('overlay-subtitle');
+    const iconEl = document.getElementById('overlay-icon');
+
+    let currentMedia = 'none';
+    let currentStream = null;
+    let cameraSourceType = '1'; // Default: System Camera
+    let currentVideoStartedAt = 0; // Server timestamp for video sync
+    let serverTimeOffset = 0; // Difference between server and client time
+    let syncInterval = null; // Periodic sync timer
+
+    // Sync client clock with server clock
+    async function syncClock() {
+      const samples = [];
+      for (let i = 0; i < 3; i++) {
+        const t1 = Date.now();
+        const result = await new Promise(resolve => socket.emit('ping_sync', t1, resolve));
+        const t2 = Date.now();
+        const roundTrip = t2 - t1;
+        const offset = result.serverTime - t1 - (roundTrip / 2);
+        samples.push(offset);
+        await new Promise(r => setTimeout(r, 50));
+      }
+      serverTimeOffset = samples.reduce((a, b) => a + b, 0) / samples.length;
+      console.log('Clock sync offset:', serverTimeOffset.toFixed(0), 'ms');
+    }
+
+    socket.on('connect', () => {
+      syncClock();
+    });
+
+    // Listen to global state updates from server
+    socket.on('stateUpdate', (globalState) => {
+      // 0. Update the source type from server
+      cameraSourceType = globalState.cameraSourceType || '1';
+      console.log('Camera source type:', cameraSourceType);
+
+      const myState = globalState[screenId];
+      if (!myState) return;
+
+      // 1. Handle Overlay Visibility
+      if (myState.overlayVisible) {
+        overlayLayer.classList.remove('hidden');
+      } else {
+        overlayLayer.classList.add('hidden');
+      }
+
+      // 1.5. Handle Frame Media
+      const frameLayer = document.getElementById('frame-layer');
+      if (myState.frameMedia && myState.frameMedia !== 'none') {
+        frameLayer.src = '/media/' + myState.frameMedia;
+        frameLayer.classList.remove('hidden');
+      } else {
+        frameLayer.classList.add('hidden');
+      }
+
+      // 2. Handle Overlay Data
+      if (myState.overlayData) {
+        titleEl.textContent = myState.overlayData.title || '';
+        subtitleEl.textContent = myState.overlayData.subtitle || '';
+        
+        if (myState.overlayData.icon) {
+          iconEl.src = myState.overlayData.icon;
+          iconEl.style.display = 'block';
+        } else {
+          iconEl.style.display = 'none';
+        }
+      }
+
+      // 3. Handle Background Media switches
+      const newStartedAt = myState.videoStartedAt || 0;
+      if (myState.backgroundMedia !== currentMedia) {
+        currentMedia = myState.backgroundMedia;
+        currentVideoStartedAt = newStartedAt;
+        switchMedia(currentMedia, newStartedAt);
+      } else if (newStartedAt && newStartedAt !== currentVideoStartedAt) {
+        // Same media but restarted — re-sync
+        currentVideoStartedAt = newStartedAt;
+        syncVideoPosition(newStartedAt);
+      }
+    });
+
+    // --- WebRTC Receiver Logic ---
+    let rtcPeerConnection = null;
+    const rtcConfig = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    };
+
+    socket.on('webrtc_offer', async (data) => {
+      // Only process offer if it's for the currently active background camera
+      if (currentMedia !== data.cameraId) return;
+
+      console.log('Received WebRTC offer from broadcaster', data.broadcasterId);
+      
+      if (rtcPeerConnection) {
+        rtcPeerConnection.close();
+      }
+
+      rtcPeerConnection = new RTCPeerConnection(rtcConfig);
+      
+      rtcPeerConnection.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('webrtc_ice_candidate', {
+            target: data.broadcasterId,
+            candidate: event.candidate
+          });
+        }
+      };
+
+      rtcPeerConnection.ontrack = (event) => {
+        console.log('Received remote track from WebRTC');
+        const videoEl = document.getElementById('media-layer');
+        if (videoEl && videoEl.tagName === 'VIDEO') {
+          videoEl.srcObject = event.streams[0];
+          videoEl.play().catch(e => console.error("Play prevented", e));
+        }
+      };
+
+      await rtcPeerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+      const answer = await rtcPeerConnection.createAnswer();
+      await rtcPeerConnection.setLocalDescription(answer);
+
+      socket.emit('webrtc_answer', {
+        broadcasterId: data.broadcasterId,
+        answer: answer
+      });
+    });
+
+    socket.on('webrtc_ice_candidate', async (data) => {
+      if (rtcPeerConnection && data.candidate) {
+        try {
+          await rtcPeerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+        } catch (e) {
+          console.error('Error adding ICE candidate', e);
+        }
+      }
+    });
+    // ----------------------------
+
+    // Helper for Generating MOCK Streams (Move original logic here)
+    async function getMockStream(cameraId) {
+      console.log('Generating Mock WebRTC stream for:', cameraId);
+      const canvas = document.createElement('canvas');
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext('2d');
+      const bgColor = cameraId === 'camera1' ? '#1d4ed8' : '#047857'; 
+      let frameCount = 0;
+      setInterval(() => {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        ctx.beginPath();
+        const x = (frameCount * 5) % canvas.width;
+        ctx.arc(x, canvas.height / 2, 100, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 60px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`MOCK WEBRTC STREAM (Type 3)`, canvas.width / 2, canvas.height / 2 - 40);
+        ctx.font = '40px sans-serif';
+        ctx.fillText(`ID: ${cameraId}`, canvas.width / 2, canvas.height / 2 + 30);
+        ctx.fillText(`Frame: ${frameCount++}`, canvas.width / 2, canvas.height / 2 + 90);
+      }, 1000 / 30);
+      return canvas.captureStream(30);
+    }
+
+    // Sync helper: calculate where the video should be
+    function getExpectedPosition(startedAt, duration) {
+      if (!startedAt || !duration) return 0;
+      // Convert client time to server time by adding offset
+      const serverNow = Date.now() + serverTimeOffset;
+      const elapsed = (serverNow - startedAt) / 1000;
+      if (elapsed < 0) return 0;
+      // Handle looping: modulo the duration
+      return elapsed % duration;
+    }
+
+    // Sync the current video to the correct position
+    function syncVideoPosition(startedAt) {
+      const videoEl = document.querySelector('#media-container video');
+      if (!videoEl || !startedAt || videoEl.srcObject) return; // Don't sync camera streams
+      
+      if (videoEl.readyState >= 1 && videoEl.duration) {
+        const expected = getExpectedPosition(startedAt, videoEl.duration);
+        const drift = Math.abs(videoEl.currentTime - expected);
+        if (drift > 0.3) { // Only correct if drift exceeds 300ms
+          console.log(`Sync correction: drift=${drift.toFixed(2)}s, seeking to ${expected.toFixed(2)}s`);
+          videoEl.currentTime = expected;
+        }
+      }
+    }
+
+    // Start periodic sync loop for continuous drift correction
+    function startSyncLoop(startedAt) {
+      if (syncInterval) clearInterval(syncInterval);
+      syncInterval = setInterval(() => {
+        syncVideoPosition(startedAt);
+      }, 2000); // Check every 2 seconds
+    }
+
+    function stopSyncLoop() {
+      if (syncInterval) {
+        clearInterval(syncInterval);
+        syncInterval = null;
+      }
+    }
+
+    async function switchMedia(mediaType, startedAt) {
+      // Clean up previous elements and streams
+      mediaContainer.innerHTML = '';
+      stopSyncLoop();
+      if (currentStream) {
+        currentStream.getTracks().forEach(track => track.stop());
+        currentStream = null;
+      }
+
+      if (mediaType === 'none') return;
+
+      if (mediaType === 'camera1' || mediaType === 'camera2') {
+        const videoEl = document.createElement('video');
+        videoEl.id = 'media-layer';
+        videoEl.autoplay = true;
+        videoEl.muted = true;
+        mediaContainer.appendChild(videoEl);
+
+        try {
+          let stream;
+          if (cameraSourceType === '4') {
+            // WEBRTC PHONE CAMERA MODE
+            console.log('Requesting WebRTC stream for', mediaType, 'from active broadcasters.');
+            socket.emit('viewer_request_stream', { cameraId: mediaType });
+            // The video element will be filled when track is received via WebRTC signaling
+          } else if (cameraSourceType === '3') {
+            // MOCK MODE
+            stream = await getMockStream(mediaType);
+          } else if (cameraSourceType === '2') {
+            // RTSP MODE (Placeholder for now)
+            console.warn("RTSP Mode selected. RTSP cannot be played directly in the browser without a relay server.");
+            // You can implement custom relay logic here, e.g. using a WebSocket stream
+            // For now, let's just make it clear that it's in RTSP mode
+            const canvas = document.createElement('canvas');
+            canvas.width = 640; canvas.height = 360;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#000'; ctx.fillRect(0,0,640,360);
+            ctx.fillStyle = '#fff'; ctx.font = '24px sans-serif'; ctx.textAlign='center';
+            ctx.fillText("RTSP MODE (Relay Required)", 320, 180);
+            stream = canvas.captureStream(1);
+          } else {
+            // SYSTEM CAMERA MODE (Real Hardware)
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: mediaType === 'camera1' ? undefined : undefined }, // You can pass actual deviceId here later
+              audio: false
+            });
+          }
+          currentStream = stream;
+          videoEl.srcObject = stream;
+        } catch (err) {
+          console.error("Error fetching camera feed.", err);
+        }
+      } 
+      else if (mediaType.endsWith('.mp4') || mediaType.endsWith('.webm')) {
+        const videoEl = document.createElement('video');
+        videoEl.id = 'media-layer';
+        videoEl.autoplay = true;
+        videoEl.loop = true;
+        // videoEl.muted = true; // REPLACED FOR AUDIO ENABLED
+        videoEl.src = '/media/' + mediaType;
+        mediaContainer.appendChild(videoEl);
+        
+        // Attempt to play with sound, fallback to muted if blocked
+        videoEl.play().catch(e => {
+          console.warn("Audio autoplay blocked. Falling back to muted playback.", e);
+          videoEl.muted = true;
+          videoEl.play().catch(err => console.error("Video still not playing:", err));
+        });
+
+        // Sync to the correct position once metadata is loaded
+        if (startedAt) {
+          videoEl.addEventListener('loadedmetadata', () => {
+            const expected = getExpectedPosition(startedAt, videoEl.duration);
+            if (expected > 0.5) {
+              videoEl.currentTime = expected;
+            }
+            // Start periodic sync for drift correction  
+            startSyncLoop(startedAt);
+          }, { once: true });
+        }
+      } 
+      else if (mediaType.match(/\.(jpg|jpeg|png|gif)$/i)) {
+        const imgEl = document.createElement('img');
+        imgEl.id = 'media-layer';
+        imgEl.src = '/media/' + mediaType; 
+        mediaContainer.appendChild(imgEl);
+      }
+      else if (mediaType.startsWith('url:')) {
+        let url = mediaType.substring(4);
+        
+        // Auto-fix localhost to use the correct network IP and protocol to prevent Mixed Content
+        if (url.includes('localhost') || url.includes('127.0.0.1')) {
+          url = url.replace(/localhost|127\.0\.0\.1/gi, window.location.hostname);
+          if (window.location.protocol === 'https:' && url.startsWith('http://')) {
+            url = url.replace('http://', 'https://');
+          }
+        }
+        
+        if (!url.startsWith('http://') && !url.startsWith('https://')) {
+          // Check if it's already a relative path or absolute path, else prepend https
+          if (!url.startsWith('/')) {
+            url = 'https://' + url;
+          }
+        }
+        
+        const iframeEl = document.createElement('iframe');
+        iframeEl.id = 'media-layer';
+        iframeEl.src = url;
+        iframeEl.style.width = '100%';
+        iframeEl.style.height = '100%';
+        iframeEl.style.border = 'none';
+        iframeEl.style.pointerEvents = 'auto';
+        mediaContainer.appendChild(iframeEl);
+      }
+      else if (mediaType.match(/\.html$/i)) {
+        const iframeEl = document.createElement('iframe');
+        iframeEl.id = 'media-layer';
+        
+        // Use an absolute URL using the current host to prevent any relative path resolution issues
+        iframeEl.src = window.location.origin + '/media/' + mediaType;
+        iframeEl.style.width = '100%';
+        iframeEl.style.height = '100%';
+        iframeEl.style.border = 'none';
+        iframeEl.style.pointerEvents = 'auto';
+        mediaContainer.appendChild(iframeEl);
+      }
+      else if (mediaType.startsWith('yt:')) {
+        let ytUrl = mediaType.substring(3);
+        let videoId = '';
+        if (ytUrl.includes('youtu.be/')) {
+          videoId = ytUrl.split('youtu.be/')[1].split('?')[0];
+        } else if (ytUrl.includes('watch?v=')) {
+          videoId = ytUrl.split('watch?v=')[1].split('&')[0];
+        } else {
+          videoId = ytUrl;
+        }
+
+        const videoStartOffset = Math.floor(getExpectedPosition(startedAt, Infinity));
+        const iframeEl = document.createElement('iframe');
+        iframeEl.id = 'media-layer';
+        // Start muted for guaranteed autoplay, then unmute via API. Add start parameter for sync.
+        iframeEl.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&loop=1&playlist=${videoId}&start=${videoStartOffset}`;
+        iframeEl.style.width = '100%';
+        iframeEl.style.height = '100%';
+        iframeEl.style.border = 'none';
+        iframeEl.style.pointerEvents = 'auto';
+        iframeEl.setAttribute('allow', 'autoplay; encrypted-media');
+        iframeEl.setAttribute('allowfullscreen', '');
+        mediaContainer.appendChild(iframeEl);
+
+        // Auto-unmute after YouTube starts playing via postMessage API
+        iframeEl.addEventListener('load', () => {
+          setTimeout(() => {
+            try {
+              iframeEl.contentWindow.postMessage(JSON.stringify({
+                event: 'command',
+                func: 'unMute',
+                args: []
+              }), '*');
+              iframeEl.contentWindow.postMessage(JSON.stringify({
+                event: 'command',
+                func: 'setVolume',
+                args: [100]
+              }), '*');
+            } catch(e) {
+              console.warn('Could not unmute YouTube:', e);
+            }
+          }, 2000); // Give YT 2 seconds to initialize
+        });
+      }
+    }
+  </script>
+</body>
+</html>
